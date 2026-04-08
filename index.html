@@ -1,0 +1,931 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>전력망 수조 모델: 4단계 시각화 & VPP 시뮬레이터</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Malgun Gothic', -apple-system, sans-serif;
+            background: #0a0e27;
+            color: #e0e0e0;
+            line-height: 1.7;
+        }
+
+        /* ===== 네비게이션 ===== */
+        .nav {
+            position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+            background: rgba(10, 14, 39, 0.95);
+            backdrop-filter: blur(10px);
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+            display: flex; align-items: center; gap: 8px;
+            padding: 12px 24px;
+            overflow-x: auto;
+        }
+        .nav-btn {
+            padding: 8px 18px; border: 1px solid rgba(255,255,255,0.2);
+            background: transparent; color: #aaa; border-radius: 20px;
+            cursor: pointer; font-size: 13px; white-space: nowrap;
+            transition: all 0.3s;
+        }
+        .nav-btn:hover, .nav-btn.active {
+            background: #4dabf7; color: #fff; border-color: #4dabf7;
+        }
+
+        /* ===== 섹션 공통 ===== */
+        .section {
+            min-height: 100vh; padding: 100px 24px 60px;
+            max-width: 1100px; margin: 0 auto;
+        }
+        .section-title {
+            font-size: 32px; font-weight: 800; margin-bottom: 8px;
+            background: linear-gradient(135deg, #4dabf7, #9775fa);
+            -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+        }
+        .section-subtitle {
+            font-size: 16px; color: #888; margin-bottom: 40px;
+        }
+
+        /* ===== 수조 시각화 공통 ===== */
+        .stage-card {
+            background: rgba(255,255,255,0.04);
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 20px; padding: 40px;
+            margin-bottom: 40px;
+        }
+        .stage-header {
+            display: flex; align-items: center; gap: 12px;
+            margin-bottom: 24px;
+        }
+        .stage-num {
+            width: 48px; height: 48px; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 20px; font-weight: 800; flex-shrink: 0;
+        }
+        .stage-label { font-size: 22px; font-weight: 700; }
+        .stage-desc {
+            color: #aaa; font-size: 15px; margin-bottom: 30px;
+            padding-left: 60px;
+        }
+
+        /* ===== 수조 다이어그램 ===== */
+        .diagram {
+            display: flex; align-items: flex-end; justify-content: center;
+            gap: 24px; flex-wrap: wrap; padding: 20px 0;
+        }
+        .tank-wrapper { display: flex; flex-direction: column; align-items: center; }
+        .tank-label { font-size: 13px; color: #aaa; margin-bottom: 8px; text-align: center; }
+
+        .tank {
+            position: relative; width: 120px; height: 200px;
+            border: 3px solid #555; border-top: none;
+            border-radius: 0 0 12px 12px;
+            background: rgba(0,0,0,0.3); overflow: hidden;
+        }
+        .tank.large { width: 180px; height: 260px; }
+        .tank .fill {
+            position: absolute; bottom: 0; width: 100%;
+            transition: height 1.5s ease, background 1s ease;
+        }
+        .tank .target-mark {
+            position: absolute; width: 100%; height: 2px;
+            background: #fa5252; z-index: 5;
+        }
+        .tank .target-text {
+            position: absolute; right: -52px;
+            transform: translateY(-50%);
+            font-size: 11px; color: #fa5252; font-weight: 700;
+            white-space: nowrap;
+        }
+
+        /* 수도꼭지 */
+        .faucet {
+            display: flex; flex-direction: column; align-items: center;
+            gap: 4px;
+        }
+        .faucet-icon { font-size: 28px; }
+        .faucet-label { font-size: 11px; color: #aaa; text-align: center; }
+        .faucet-flow {
+            width: 4px; border-radius: 2px;
+            transition: height 1s ease, background 1s ease;
+        }
+
+        /* 배수구 */
+        .drain {
+            display: flex; flex-direction: column; align-items: center; gap: 4px;
+        }
+        .drain-flow {
+            width: 4px; border-radius: 2px;
+            transition: height 1s ease;
+        }
+        .drain-icon { font-size: 28px; }
+        .drain-label { font-size: 11px; color: #aaa; text-align: center; }
+
+        /* 화살표 */
+        .arrow {
+            font-size: 28px; color: #4dabf7; align-self: center;
+            animation: pulse 2s infinite;
+        }
+        .arrow.warn { color: #ffa94d; }
+        .arrow.danger { color: #ff6b6b; }
+        @keyframes pulse { 0%,100% { opacity: 0.4; } 50% { opacity: 1; } }
+
+        /* 보조 장치 */
+        .aux-device {
+            display: flex; flex-direction: column; align-items: center;
+            gap: 6px; padding: 12px; border-radius: 12px;
+            border: 2px dashed rgba(255,255,255,0.15);
+            align-self: center;
+        }
+        .aux-label { font-size: 12px; color: #aaa; text-align: center; }
+        .aux-icon { font-size: 36px; }
+
+        /* 상태 배지 */
+        .status-badge {
+            display: inline-block; padding: 6px 16px;
+            border-radius: 20px; font-size: 13px; font-weight: 700;
+            margin-top: 16px;
+        }
+        .badge-stable { background: rgba(45,176,80,0.2); color: #51cf66; border: 1px solid rgba(45,176,80,0.3); }
+        .badge-warn { background: rgba(255,169,77,0.2); color: #ffa94d; border: 1px solid rgba(255,169,77,0.3); }
+        .badge-ok { background: rgba(77,171,247,0.2); color: #4dabf7; border: 1px solid rgba(77,171,247,0.3); }
+        .badge-future { background: rgba(151,117,250,0.2); color: #9775fa; border: 1px solid rgba(151,117,250,0.3); }
+
+        /* 포인트 리스트 */
+        .point-list { padding-left: 60px; margin-top: 16px; }
+        .point-list li {
+            margin-bottom: 10px; font-size: 14px; color: #bbb;
+            list-style: none; position: relative; padding-left: 20px;
+        }
+        .point-list li::before {
+            content: '▸'; position: absolute; left: 0; color: #4dabf7;
+        }
+        .point-list strong { color: #e0e0e0; }
+
+        /* ===== 인터랙티브 시뮬레이터 ===== */
+        .sim-container {
+            background: rgba(255,255,255,0.04);
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 20px; padding: 40px;
+        }
+        .sim-grid {
+            display: grid;
+            grid-template-columns: 1fr 250px 1fr;
+            gap: 30px; align-items: start;
+        }
+        .sim-panel h4 {
+            font-size: 16px; margin-bottom: 16px; color: #ccc;
+            text-align: center;
+        }
+        .sim-slider-group {
+            margin-bottom: 20px;
+        }
+        .sim-slider-group label {
+            display: block; font-size: 13px; color: #aaa; margin-bottom: 6px;
+        }
+        .sim-slider-group input[type="range"] {
+            width: 100%; accent-color: #4dabf7;
+        }
+        .sim-val { font-size: 13px; color: #4dabf7; text-align: center; margin-top: 4px; }
+
+        .sim-tank-col { display: flex; flex-direction: column; align-items: center; }
+        .sim-tank {
+            position: relative; width: 160px; height: 300px;
+            border: 3px solid #555; border-top: none;
+            border-radius: 0 0 15px 15px;
+            background: rgba(0,0,0,0.4); overflow: hidden;
+        }
+        .sim-water {
+            position: absolute; bottom: 0; width: 100%; height: 50%;
+            background: linear-gradient(180deg, #4dabf7, #228be6);
+            transition: height 0.15s linear, background 0.3s;
+        }
+        .sim-target {
+            position: absolute; top: 50%; width: 100%; height: 2px;
+            background: #fa5252; z-index: 5;
+        }
+        .sim-target-label {
+            position: absolute; top: 50%; left: calc(100% + 10px);
+            transform: translateY(-50%);
+            color: #fa5252; font-size: 12px; font-weight: 700;
+            white-space: nowrap;
+        }
+        .sim-hz-display {
+            text-align: center; padding: 12px 24px;
+            border-radius: 12px; font-size: 20px; font-weight: 800;
+            margin-bottom: 16px;
+            transition: background 0.3s, color 0.3s;
+            background: rgba(45,176,80,0.15); color: #51cf66;
+        }
+
+        .sim-btn {
+            display: block; width: 100%; padding: 10px;
+            font-size: 14px; font-weight: 700; color: #aaa;
+            background: rgba(255,255,255,0.06);
+            border: 1px solid rgba(255,255,255,0.15);
+            border-radius: 8px; cursor: pointer;
+            transition: all 0.3s; margin-bottom: 10px;
+        }
+        .sim-btn:hover { border-color: rgba(255,255,255,0.3); }
+        .sim-btn.on-renew { background: rgba(45,176,80,0.2); color: #51cf66; border-color: #51cf66; }
+        .sim-btn.on-ess { background: rgba(77,171,247,0.2); color: #4dabf7; border-color: #4dabf7; }
+        .sim-status { font-size: 12px; color: #888; text-align: center; margin-top: 4px; }
+
+        /* ===== 보충 섹션 ===== */
+        .info-grid {
+            display: grid; grid-template-columns: 1fr 1fr;
+            gap: 24px; margin-top: 30px;
+        }
+        .info-card {
+            background: rgba(255,255,255,0.04);
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 16px; padding: 28px;
+        }
+        .info-card h4 {
+            font-size: 18px; margin-bottom: 12px;
+            display: flex; align-items: center; gap: 8px;
+        }
+        .info-card p, .info-card li {
+            font-size: 14px; color: #aaa; line-height: 1.8;
+        }
+        .info-card ul { padding-left: 20px; }
+        .info-card li { margin-bottom: 6px; list-style: disc; }
+
+        .highlight-box {
+            background: rgba(77,171,247,0.08);
+            border-left: 3px solid #4dabf7;
+            padding: 16px 20px; border-radius: 0 10px 10px 0;
+            margin-top: 16px; font-size: 14px; color: #bbb;
+        }
+
+        /* 수익 모델 차트 */
+        .profit-chart {
+            display: flex; align-items: flex-end; gap: 4px;
+            height: 120px; padding: 16px 0;
+        }
+        .profit-bar {
+            flex: 1; border-radius: 4px 4px 0 0;
+            min-width: 16px; position: relative;
+            transition: height 0.5s;
+        }
+        .profit-bar .bar-label {
+            position: absolute; bottom: -20px; left: 50%;
+            transform: translateX(-50%);
+            font-size: 10px; color: #888; white-space: nowrap;
+        }
+        .profit-bar .bar-val {
+            position: absolute; top: -18px; left: 50%;
+            transform: translateX(-50%);
+            font-size: 10px; font-weight: 700; white-space: nowrap;
+        }
+
+        /* ===== 푸터 ===== */
+        .footer {
+            text-align: center; padding: 40px 24px;
+            color: #555; font-size: 13px;
+            border-top: 1px solid rgba(255,255,255,0.05);
+        }
+
+        /* ===== 반응형 ===== */
+        @media (max-width: 768px) {
+            .sim-grid { grid-template-columns: 1fr; }
+            .info-grid { grid-template-columns: 1fr; }
+            .diagram { gap: 12px; }
+            .tank { width: 90px; height: 150px; }
+            .tank.large { width: 140px; height: 200px; }
+            .section { padding: 80px 16px 40px; }
+            .stage-card { padding: 24px; }
+            .stage-desc, .point-list { padding-left: 0; }
+        }
+
+        /* ===== 애니메이션 ===== */
+        .wave {
+            position: absolute; top: -8px; left: 0; width: 200%; height: 16px;
+            background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 16'%3E%3Cpath d='M0 8 Q15 0 30 8 T60 8 T90 8 T120 8 V16 H0Z' fill='rgba(255,255,255,0.15)'/%3E%3C/svg%3E");
+            background-size: 60px 16px;
+            animation: wave 3s linear infinite;
+        }
+        @keyframes wave { 0% { transform: translateX(0); } 100% { transform: translateX(-60px); } }
+
+        .splash {
+            position: absolute; top: -4px; width: 100%; height: 8px;
+            background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 8'%3E%3Cpath d='M0 4 Q5 0 10 4 T20 4 T30 4 T40 4 T50 4 T60 4 T70 4 T80 4 T90 4 T100 4 T110 4 T120 4 V8 H0Z' fill='rgba(255,255,255,0.2)'/%3E%3C/svg%3E");
+            background-size: 40px 8px;
+            animation: splash 0.8s linear infinite;
+        }
+        @keyframes splash { 0% { transform: translateX(0); } 100% { transform: translateX(-40px); } }
+
+        .flow-anim {
+            animation: flowDown 1s linear infinite;
+            background: repeating-linear-gradient(180deg, transparent 0px, transparent 4px, currentColor 4px, currentColor 8px);
+        }
+        @keyframes flowDown { 0% { background-position: 0 0; } 100% { background-position: 0 8px; } }
+    </style>
+</head>
+<body>
+
+<!-- 네비게이션 -->
+<nav class="nav">
+    <button class="nav-btn active" onclick="scrollTo_('intro')">개요</button>
+    <button class="nav-btn" onclick="scrollTo_('stage1')">1단계: 전통 전력망</button>
+    <button class="nav-btn" onclick="scrollTo_('stage2')">2단계: 간헐성 문제</button>
+    <button class="nav-btn" onclick="scrollTo_('stage3')">3단계: ESS 안정화</button>
+    <button class="nav-btn" onclick="scrollTo_('stage4')">4단계: 수전해 P2G</button>
+    <button class="nav-btn" onclick="scrollTo_('simulator')">시뮬레이터</button>
+    <button class="nav-btn" onclick="scrollTo_('supplement')">ESS·VPP 보충</button>
+</nav>
+
+<!-- ===== 개요 ===== -->
+<section class="section" id="intro">
+    <div class="section-title">전력망 수조 모델: 4단계 시각화</div>
+    <div class="section-subtitle">발전(수도꼭지)과 부하(배수구)의 실시간 밸런스를 수조의 수위로 이해합니다.</div>
+
+    <div class="stage-card" style="text-align:center;">
+        <p style="font-size: 18px; color: #ccc; margin-bottom: 20px;">
+            전력망 운용의 핵심은 <strong style="color:#4dabf7;">발전(공급)과 부하(소비)의 실시간 일치</strong>입니다.
+        </p>
+        <div style="display:flex; justify-content:center; gap:40px; flex-wrap:wrap; margin: 30px 0;">
+            <div>
+                <div style="font-size:48px;">🚰</div>
+                <div style="font-size:14px; color:#51cf66; margin-top:4px;">발전 = 수도꼭지</div>
+                <div style="font-size:12px; color:#888;">물 유입 (전력 공급)</div>
+            </div>
+            <div>
+                <div style="font-size:48px;">🏗️</div>
+                <div style="font-size:14px; color:#4dabf7; margin-top:4px;">전력망 = 수조</div>
+                <div style="font-size:12px; color:#888;">수위 = 주파수 (60Hz)</div>
+            </div>
+            <div>
+                <div style="font-size:48px;">🔌</div>
+                <div style="font-size:14px; color:#ffa94d; margin-top:4px;">부하 = 배수구</div>
+                <div style="font-size:12px; color:#888;">물 유출 (전력 소비)</div>
+            </div>
+        </div>
+        <p style="font-size:14px; color:#ff6b6b;">
+            수위가 목표를 벗어나면 → <strong>대정전(Blackout)</strong> 또는 <strong>장비 파손</strong>
+        </p>
+    </div>
+</section>
+
+<!-- ===== 1단계 ===== -->
+<section class="section" id="stage1">
+    <div class="stage-card">
+        <div class="stage-header">
+            <div class="stage-num" style="background:rgba(45,176,80,0.2); color:#51cf66;">1</div>
+            <div>
+                <div class="stage-label">전통적인 중앙 집중형 전력망</div>
+                <div style="font-size:13px; color:#51cf66;">안정된 수조 — 과거</div>
+            </div>
+        </div>
+        <div class="stage-desc">
+            원자력·화력 발전소는 크고 <strong style="color:#e0e0e0;">제어 가능한 수도꼭지</strong>입니다.
+            전력거래소(KPX)가 수요를 예측하고 밸브를 조절하여 수위를 정확히 60Hz에 고정합니다.
+        </div>
+
+        <div class="diagram" id="diagram1">
+            <!-- 발전 -->
+            <div class="faucet">
+                <div class="faucet-icon">🏭</div>
+                <div class="faucet-label">원자력/화력<br>(제어 가능)</div>
+                <div class="faucet-flow" style="height:80px; background: linear-gradient(180deg, #51cf66, #2b8a3e); width:8px; border-radius:4px; opacity:0.7;"></div>
+            </div>
+
+            <div class="arrow">→</div>
+
+            <!-- 수조 -->
+            <div class="tank-wrapper">
+                <div class="tank-label">전력망 (수조)</div>
+                <div class="tank large" style="border-color: #51cf66;">
+                    <div class="fill" style="height:50%; background: linear-gradient(180deg, #4dabf7 0%, #228be6 100%);">
+                        <div class="wave"></div>
+                    </div>
+                    <div class="target-mark" style="top:50%;"></div>
+                    <div class="target-text" style="top:50%;">60Hz ✓</div>
+                </div>
+            </div>
+
+            <div class="arrow">→</div>
+
+            <!-- 부하 -->
+            <div class="drain">
+                <div class="drain-flow" style="height:80px; background: linear-gradient(180deg, #ffa94d, #e67700); width:8px; border-radius:4px; opacity:0.7;"></div>
+                <div class="drain-icon">🏙️</div>
+                <div class="drain-label">도시 부하<br>(예측 가능)</div>
+            </div>
+        </div>
+
+        <div style="text-align:center;">
+            <span class="status-badge badge-stable">✅ 안정 — 공급 = 수요, 수위 일정</span>
+        </div>
+
+        <ul class="point-list">
+            <li><strong>KPX(전력거래소)</strong>가 도시 물 소비 패턴을 예측하고 밸브를 조절</li>
+            <li>대형 발전소는 출력 조절이 정밀 → 수위(주파수) 제어 용이</li>
+            <li>공급과 수요가 거의 일치 → 매우 안정적인 시스템</li>
+        </ul>
+    </div>
+</section>
+
+<!-- ===== 2단계 ===== -->
+<section class="section" id="stage2">
+    <div class="stage-card">
+        <div class="stage-header">
+            <div class="stage-num" style="background:rgba(255,107,107,0.2); color:#ff6b6b;">2</div>
+            <div>
+                <div class="stage-label">재생에너지 도입 → 간헐성 문제</div>
+                <div style="font-size:13px; color:#ff6b6b;">불안정한 수조 — 현재</div>
+            </div>
+        </div>
+        <div class="stage-desc">
+            태양광·풍력은 <strong style="color:#ff6b6b;">제어 핸들이 없는 수도꼭지</strong>입니다.
+            구름이 끼거나 바람이 멈추면 갑자기 출력이 변동하여 수조가 요동칩니다.
+        </div>
+
+        <div class="diagram" id="diagram2">
+            <div style="display:flex; flex-direction:column; gap:16px;">
+                <div class="faucet">
+                    <div class="faucet-icon">🏭</div>
+                    <div class="faucet-label">기저 발전</div>
+                    <div class="faucet-flow" style="height:60px; background: linear-gradient(180deg, #51cf66, #2b8a3e); width:6px; border-radius:3px; opacity:0.6;"></div>
+                </div>
+                <div class="faucet">
+                    <div class="faucet-icon">☀️</div>
+                    <div class="faucet-label">태양광<br><span style="color:#ff6b6b;font-size:10px;">⚠ 구름 끼면 멈춤</span></div>
+                    <div class="faucet-flow" id="solar2-flow" style="height:40px; background: linear-gradient(180deg, #ffd43b, #f08c00); width:6px; border-radius:3px;"></div>
+                </div>
+                <div class="faucet">
+                    <div class="faucet-icon">🌬️</div>
+                    <div class="faucet-label">풍력<br><span style="color:#ff6b6b;font-size:10px;">⚠ 바람 멈추면 멈춤</span></div>
+                    <div class="faucet-flow" id="wind2-flow" style="height:20px; background: linear-gradient(180deg, #a5d8ff, #1c7ed6); width:6px; border-radius:3px;"></div>
+                </div>
+            </div>
+
+            <div class="arrow danger">⇢</div>
+
+            <div class="tank-wrapper">
+                <div class="tank-label" style="color:#ff6b6b;">💥 요동치는 수조</div>
+                <div class="tank large" style="border-color: #ff6b6b;">
+                    <div class="fill" id="tank2-fill" style="height:65%; background: linear-gradient(180deg, #ffa94d 0%, #e67700 100%);">
+                        <div class="splash"></div>
+                    </div>
+                    <div class="target-mark" style="top:50%;"></div>
+                    <div class="target-text" style="top:50%;">60Hz</div>
+                </div>
+            </div>
+
+            <div class="arrow danger">⇢</div>
+
+            <div class="drain">
+                <div class="drain-flow" style="height:80px; background: linear-gradient(180deg, #ffa94d, #e67700); width:8px; border-radius:4px; opacity:0.7;"></div>
+                <div class="drain-icon">🏙️</div>
+                <div class="drain-label">부하 (변함없음)</div>
+            </div>
+        </div>
+
+        <div style="text-align:center;">
+            <span class="status-badge badge-warn">⚠️ 불안정 — 수위가 BALANCE 범위를 이탈</span>
+        </div>
+
+        <ul class="point-list">
+            <li>재생에너지는 출력을 인위적으로 제어할 수 없음 (<strong>간헐성</strong>)</li>
+            <li>기존 발전소를 아무리 빠르게 조절해도 보상이 늦어 수위가 요동</li>
+            <li>수위가 59.2Hz 이하 → <strong style="color:#ff6b6b;">블랙아웃 위험</strong>, 60.8Hz 이상 → <strong style="color:#ffa94d;">과전압 파손 위험</strong></li>
+        </ul>
+    </div>
+</section>
+
+<!-- ===== 3단계 ===== -->
+<section class="section" id="stage3">
+    <div class="stage-card">
+        <div class="stage-header">
+            <div class="stage-num" style="background:rgba(77,171,247,0.2); color:#4dabf7;">3</div>
+            <div>
+                <div class="stage-label">ESS 도입 → 계통 안정화</div>
+                <div style="font-size:13px; color:#4dabf7;">보조 물통 — 완화</div>
+            </div>
+        </div>
+        <div class="stage-desc">
+            수조 옆에 거대한 <strong style="color:#4dabf7;">보조 물통(ESS Buffer)</strong>을 설치합니다.
+            남는 물은 펌프로 퍼 올리고, 부족할 땐 퍼 부어 수위를 안정시킵니다.
+        </div>
+
+        <div class="diagram">
+            <div style="display:flex; flex-direction:column; gap:12px;">
+                <div class="faucet">
+                    <div class="faucet-icon">🏭</div>
+                    <div class="faucet-label">기저 발전</div>
+                    <div class="faucet-flow" style="height:50px; background: linear-gradient(180deg, #51cf66, #2b8a3e); width:6px; border-radius:3px; opacity:0.6;"></div>
+                </div>
+                <div class="faucet">
+                    <div class="faucet-icon">☀️🌬️</div>
+                    <div class="faucet-label">재생에너지<br><span style="color:#ffa94d;font-size:10px;">여전히 변동</span></div>
+                    <div class="faucet-flow" style="height:30px; background: linear-gradient(180deg, #ffd43b, #f08c00); width:6px; border-radius:3px;"></div>
+                </div>
+            </div>
+
+            <div class="arrow">→</div>
+
+            <div class="tank-wrapper">
+                <div class="tank-label">전력망 (수조)</div>
+                <div class="tank large" style="border-color: #4dabf7;">
+                    <div class="fill" style="height:50%; background: linear-gradient(180deg, #4dabf7 0%, #228be6 100%);">
+                        <div class="wave"></div>
+                    </div>
+                    <div class="target-mark" style="top:50%;"></div>
+                    <div class="target-text" style="top:50%;">60Hz ✓</div>
+                </div>
+            </div>
+
+            <div style="display:flex; flex-direction:column; align-items:center; gap:8px; align-self:center;">
+                <div style="font-size:24px;">⇄</div>
+                <div style="font-size:10px; color:#4dabf7; text-align:center;">펌프<br>(충전/방전)</div>
+            </div>
+
+            <div class="aux-device" style="border-color: rgba(77,171,247,0.4);">
+                <div class="aux-icon">🔋</div>
+                <div class="aux-label"><strong style="color:#4dabf7;">ESS Buffer</strong><br>보조 물통</div>
+                <div style="width:60px; height:80px; border:2px solid #4dabf7; border-radius:0 0 8px 8px; border-top:none; position:relative; overflow:hidden;">
+                    <div style="position:absolute; bottom:0; width:100%; height:60%; background: linear-gradient(180deg, #74c0fc, #1c7ed6); border-radius:0 0 6px 6px;">
+                        <div class="wave"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="arrow">→</div>
+
+            <div class="drain">
+                <div class="drain-flow" style="height:80px; background: linear-gradient(180deg, #ffa94d, #e67700); width:8px; border-radius:4px; opacity:0.7;"></div>
+                <div class="drain-icon">🏙️</div>
+                <div class="drain-label">부하</div>
+            </div>
+        </div>
+
+        <div style="text-align:center;">
+            <span class="status-badge badge-ok">🔋 안정 회복 — ESS가 변동을 흡수/보충</span>
+        </div>
+
+        <ul class="point-list">
+            <li><strong>태양광 과잉 시:</strong> 남는 전력을 ESS로 충전 (수위 상승 억제)</li>
+            <li><strong>풍력 부족 시:</strong> ESS에서 방전하여 수위 보충 (하락 방지)</li>
+            <li>결과: 재생에너지 변동에도 수위가 60Hz 부근을 안정적으로 유지</li>
+        </ul>
+    </div>
+</section>
+
+<!-- ===== 4단계 ===== -->
+<section class="section" id="stage4">
+    <div class="stage-card">
+        <div class="stage-header">
+            <div class="stage-num" style="background:rgba(151,117,250,0.2); color:#9775fa;">4</div>
+            <div>
+                <div class="stage-label">수전해(P2G) → 장기 대용량 저장</div>
+                <div style="font-size:13px; color:#9775fa;">미래 및 보완</div>
+            </div>
+        </div>
+        <div class="stage-desc">
+            ESS(수십 분~수 시간)를 넘어, <strong style="color:#9775fa;">수소(H₂)</strong> 형태로
+            <strong style="color:#e0e0e0;">몇 달 단위</strong>의 대용량 에너지를 저장합니다.
+        </div>
+
+        <div class="diagram">
+            <div style="display:flex; flex-direction:column; gap:12px;">
+                <div class="faucet">
+                    <div class="faucet-icon">☀️🌬️</div>
+                    <div class="faucet-label">재생에너지<br><span style="color:#51cf66;font-size:10px;">대량 잉여 발생</span></div>
+                    <div class="faucet-flow" style="height:70px; background: linear-gradient(180deg, #ffd43b, #51cf66); width:10px; border-radius:5px;"></div>
+                </div>
+            </div>
+
+            <div class="arrow">→</div>
+
+            <div class="tank-wrapper">
+                <div class="tank-label">전력망 (수조)</div>
+                <div class="tank" style="border-color: #9775fa; width:100px; height:160px;">
+                    <div class="fill" style="height:50%; background: linear-gradient(180deg, #4dabf7, #228be6);">
+                        <div class="wave"></div>
+                    </div>
+                    <div class="target-mark" style="top:50%;"></div>
+                    <div class="target-text" style="top:50%;">60Hz</div>
+                </div>
+            </div>
+
+            <div style="display:flex; flex-direction:column; align-items:center; gap:4px; align-self:center;">
+                <div style="font-size:20px;">→</div>
+                <div style="font-size:10px; color:#9775fa; text-align:center;">잉여전력<br>투입</div>
+            </div>
+
+            <div class="aux-device" style="border-color: rgba(151,117,250,0.4);">
+                <div class="aux-icon">⚗️</div>
+                <div class="aux-label"><strong style="color:#9775fa;">수전해 장치</strong><br>H₂O → H₂ + O₂</div>
+                <div style="font-size:24px; margin:4px 0;">💧→ 🫧</div>
+            </div>
+
+            <div style="display:flex; flex-direction:column; align-items:center; gap:4px; align-self:center;">
+                <div style="font-size:20px;">→</div>
+                <div style="font-size:10px; color:#9775fa; text-align:center;">수소<br>저장</div>
+            </div>
+
+            <div class="aux-device" style="border-color: rgba(151,117,250,0.4); background: rgba(151,117,250,0.05);">
+                <div class="aux-icon" style="font-size:42px;">🛢️</div>
+                <div class="aux-label"><strong style="color:#9775fa;">수소 저장 탱크</strong><br>계절 단위 보관 가능</div>
+                <div style="display:flex; gap:6px; margin-top:4px;">
+                    <span style="font-size:18px;">H₂</span>
+                    <span style="font-size:18px;">H₂</span>
+                    <span style="font-size:18px;">H₂</span>
+                </div>
+            </div>
+        </div>
+
+        <div style="text-align:center;">
+            <span class="status-badge badge-future">🔮 장기 저장 — ESS를 보완하는 계절 단위 에너지 버퍼</span>
+        </div>
+
+        <ul class="point-list">
+            <li><strong>수전해:</strong> 잉여 전력으로 물을 전기분해하여 수소(H₂) 생산</li>
+            <li><strong>장점:</strong> 배터리와 달리 몇 달 단위로 대용량 저장 가능 (계절 간 균형)</li>
+            <li><strong>단점:</strong> 전기 → 수소 → 전기 변환 시 <strong style="color:#ff6b6b;">에너지 효율 30~40% 손실</strong></li>
+            <li>활용: 연료전지 발전, 수소차, 산업용 원료 등 다방면 활용</li>
+        </ul>
+
+        <div class="highlight-box" style="border-color: #9775fa; background: rgba(151,117,250,0.08);">
+            <strong style="color:#9775fa;">ESS vs 수전해 비교:</strong><br>
+            ESS(배터리) = 단기 완충재 (분~시간), 높은 효율(90%+)<br>
+            수전해(P2G) = 장기 저장소 (일~월), 낮은 효율(30~40%), 대용량
+        </div>
+    </div>
+</section>
+
+<!-- ===== 인터랙티브 시뮬레이터 ===== -->
+<section class="section" id="simulator">
+    <div class="section-title">인터랙티브 시뮬레이터</div>
+    <div class="section-subtitle">슬라이더와 버튼으로 직접 전력망 밸런스를 체험하세요.</div>
+
+    <div class="sim-container">
+        <div class="sim-hz-display" id="simHzBoard">
+            주파수: <span id="simHz">60.00</span> Hz — <span id="simStatus">안정</span>
+        </div>
+
+        <div class="sim-grid">
+            <!-- 왼쪽: 발전 -->
+            <div class="sim-panel">
+                <h4>🏭 발전 (수도꼭지)</h4>
+                <div class="sim-slider-group">
+                    <label>기저 발전 (화력/원자력)</label>
+                    <input type="range" id="sBaseGen" min="0" max="100" value="50">
+                    <div class="sim-val"><span id="sBaseGenVal">50</span> 단위 유입</div>
+                </div>
+                <div class="sim-slider-group">
+                    <label>☀️🌬️ 재생에너지 (간헐성)</label>
+                    <button id="sRenewBtn" class="sim-btn">태양광/풍력 OFF</button>
+                    <div class="sim-val">현재: <span id="sRenewVal">0</span> 단위 유입</div>
+                    <div class="sim-status" id="sRenewStatus">—</div>
+                </div>
+            </div>
+
+            <!-- 중앙: 수조 -->
+            <div class="sim-tank-col">
+                <h4 style="text-align:center; color:#ccc;">⚡ 전력망 (수조)</h4>
+                <div class="sim-tank">
+                    <div class="sim-water" id="simWater">
+                        <div class="wave"></div>
+                    </div>
+                    <div class="sim-target"></div>
+                    <div class="sim-target-label">60Hz<br>(목표)</div>
+                </div>
+            </div>
+
+            <!-- 오른쪽: 부하 + ESS -->
+            <div class="sim-panel">
+                <h4>🏙️ 부하 (배수구)</h4>
+                <div class="sim-slider-group">
+                    <label>전력 소비량</label>
+                    <input type="range" id="sLoad" min="0" max="100" value="50">
+                    <div class="sim-val"><span id="sLoadVal">50</span> 단위 유출</div>
+                </div>
+
+                <h4 style="margin-top:16px;">🔋 VPP & ESS</h4>
+                <button id="sEssBtn" class="sim-btn">ESS 개입 OFF</button>
+                <div class="sim-val">ESS: <span id="sEssStatus">대기 중</span></div>
+                <div class="sim-status" id="sEssDetail">보조 수조가 자동으로 수위를 조절합니다</div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- ===== 보충: ESS 수명 + VPP ===== -->
+<section class="section" id="supplement">
+    <div class="section-title">ESS 수명 관리와 VPP의 역할</div>
+    <div class="section-subtitle">기획서·과제에 보충할 수 있는 핵심 개념 정리</div>
+
+    <div class="info-grid">
+        <!-- ESS 수명 -->
+        <div class="info-card">
+            <h4>🔋 ESS 수명(Degradation) 리스크</h4>
+            <p>ESS 배터리(리튬이온 기반)는 영구적이지 않습니다. 충방전이 반복될수록 배터리 셀이 <strong style="color:#ff6b6b;">열화</strong>되어 저장 용량이 줄어듭니다.</p>
+            <ul>
+                <li><strong>수명:</strong> 보통 10~15년, 사이클 수에 따라 달라짐</li>
+                <li><strong>리스크:</strong> 배터리 열화 → ESS 사업 수익성 직격탄</li>
+                <li><strong>해결:</strong> AI 기반 SOH(State of Health) 실시간 모니터링 + 최적 충방전 스케줄링</li>
+            </ul>
+            <div class="highlight-box">
+                VPP 사업자의 핵심 역량 = 배터리에 무리가 가지 않는 <strong>최적의 충방전 스케줄링(수명 관리)</strong>
+            </div>
+        </div>
+
+        <!-- VPP 역할 -->
+        <div class="info-card">
+            <h4>🎛️ VPP: 지휘자로서의 통합 최적화</h4>
+            <p>전국에 흩어진 소규모 태양광, 가정용 ESS, 전기차 배터리를 <strong style="color:#4dabf7;">클라우드 소프트웨어</strong>로 묶어 <strong>하나의 거대한 발전소</strong>처럼 운영합니다.</p>
+            <ul>
+                <li><strong>분산 자원:</strong> 옥상 태양광, 가정 ESS, EV 배터리, 스마트 가전</li>
+                <li><strong>통합:</strong> 수만 개 자원을 실시간 제어·최적화</li>
+                <li><strong>효과:</strong> 물리적 발전소 없이도 발전소 수준의 전력 공급 가능</li>
+            </ul>
+        </div>
+
+        <!-- VPP 수익 모델 -->
+        <div class="info-card" style="grid-column: 1 / -1;">
+            <h4>💰 VPP 수익화 모델</h4>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; margin-top: 16px;">
+                <div style="text-align:center; padding: 20px; background: rgba(77,171,247,0.06); border-radius: 12px;">
+                    <div style="font-size: 32px; margin-bottom: 8px;">📈</div>
+                    <div style="font-size: 15px; font-weight: 700; color: #4dabf7; margin-bottom: 8px;">에너지 차익거래 (Arbitrage)</div>
+                    <p style="font-size: 13px; color: #aaa;">
+                        SMP 가격이 <strong style="color:#51cf66;">낮을 때 충전</strong> (₩50/kWh)<br>
+                        →<br>
+                        가격이 <strong style="color:#ff6b6b;">높을 때 방전</strong> (₩150/kWh)<br>
+                        <strong style="color:#ffd43b;">= ₩100 차익</strong>
+                    </p>
+                </div>
+                <div style="text-align:center; padding: 20px; background: rgba(151,117,250,0.06); border-radius: 12px;">
+                    <div style="font-size: 32px; margin-bottom: 8px;">⚡</div>
+                    <div style="font-size: 15px; font-weight: 700; color: #9775fa; margin-bottom: 8px;">주파수 조정 (FR)</div>
+                    <p style="font-size: 13px; color: #aaa;">
+                        계통 주파수 이탈 감지 시<br>
+                        <strong style="color:#9775fa;">초 단위 급속 충방전</strong>으로<br>
+                        주파수 조정 보조 서비스 제공<br>
+                        <strong style="color:#ffd43b;">= 보조 서비스 정산금</strong>
+                    </p>
+                </div>
+                <div style="text-align:center; padding: 20px; background: rgba(45,176,80,0.06); border-radius: 12px;">
+                    <div style="font-size: 32px; margin-bottom: 8px;">🏠</div>
+                    <div style="font-size: 15px; font-weight: 700; color: #51cf66; margin-bottom: 8px;">피크 절감 (DR)</div>
+                    <p style="font-size: 13px; color: #aaa;">
+                        전력 피크 시간대에<br>
+                        <strong style="color:#51cf66;">분산 자원 일괄 방전</strong>하여<br>
+                        피크 수요 절감<br>
+                        <strong style="color:#ffd43b;">= 수요반응 보상금</strong>
+                    </p>
+                </div>
+            </div>
+
+            <div class="highlight-box" style="margin-top: 24px;">
+                <strong>핵심:</strong> VPP 사업자는 <strong style="color:#4dabf7;">소프트웨어</strong>로 이 세 가지 수익원을 동시에 최적화합니다.
+                배터리 수명(SOH), 시장 가격(SMP), 계통 상태(주파수)를 AI가 실시간 판단하여
+                <strong style="color:#ffd43b;">수익 극대화 + 배터리 수명 보존</strong>의 최적점을 찾습니다.
+            </div>
+        </div>
+    </div>
+</section>
+
+<div class="footer">
+    전력망 수조 모델 시뮬레이터 — 교육 목적 시각화 자료
+</div>
+
+<script>
+    // ===== 네비게이션 =====
+    function scrollTo_(id) {
+        document.getElementById(id).scrollIntoView({ behavior: 'smooth' });
+    }
+    // 스크롤 시 active 표시
+    const sections = ['intro','stage1','stage2','stage3','stage4','simulator','supplement'];
+    const navBtns = document.querySelectorAll('.nav-btn');
+    window.addEventListener('scroll', () => {
+        let current = '';
+        sections.forEach(id => {
+            const el = document.getElementById(id);
+            if (el && el.getBoundingClientRect().top < 200) current = id;
+        });
+        navBtns.forEach((btn, i) => {
+            btn.classList.toggle('active', sections[i] === current);
+        });
+    });
+
+    // ===== 2단계 간헐성 애니메이션 =====
+    const tank2Fill = document.getElementById('tank2-fill');
+    const solar2Flow = document.getElementById('solar2-flow');
+    const wind2Flow = document.getElementById('wind2-flow');
+    setInterval(() => {
+        const solarH = 10 + Math.random() * 60;
+        const windH = 5 + Math.random() * 50;
+        solar2Flow.style.height = solarH + 'px';
+        solar2Flow.style.opacity = solarH / 70;
+        wind2Flow.style.height = windH + 'px';
+        wind2Flow.style.opacity = windH / 55;
+        const avg = (solarH + windH) / 2;
+        const tankH = 30 + avg * 0.6;
+        tank2Fill.style.height = Math.min(85, Math.max(20, tankH)) + '%';
+        if (tankH > 60) {
+            tank2Fill.style.background = 'linear-gradient(180deg, #ffd43b, #f08c00)';
+        } else if (tankH < 40) {
+            tank2Fill.style.background = 'linear-gradient(180deg, #ffa8a8, #e03131)';
+        } else {
+            tank2Fill.style.background = 'linear-gradient(180deg, #ffa94d, #e67700)';
+        }
+    }, 1800);
+
+    // ===== 인터랙티브 시뮬레이터 =====
+    let simHz = 60, simWaterLevel = 50;
+    let simRenewOn = false, simEssOn = false, simRenewOutput = 0;
+
+    const sBaseGen = document.getElementById('sBaseGen');
+    const sBaseGenVal = document.getElementById('sBaseGenVal');
+    const sLoad = document.getElementById('sLoad');
+    const sLoadVal = document.getElementById('sLoadVal');
+    const sRenewBtn = document.getElementById('sRenewBtn');
+    const sRenewVal = document.getElementById('sRenewVal');
+    const sRenewStatus = document.getElementById('sRenewStatus');
+    const sEssBtn = document.getElementById('sEssBtn');
+    const sEssStatus = document.getElementById('sEssStatus');
+    const sEssDetail = document.getElementById('sEssDetail');
+    const simWater = document.getElementById('simWater');
+    const simHzEl = document.getElementById('simHz');
+    const simStatusEl = document.getElementById('simStatus');
+    const simHzBoard = document.getElementById('simHzBoard');
+
+    sBaseGen.addEventListener('input', e => sBaseGenVal.innerText = e.target.value);
+    sLoad.addEventListener('input', e => sLoadVal.innerText = e.target.value);
+
+    sRenewBtn.addEventListener('click', () => {
+        simRenewOn = !simRenewOn;
+        sRenewBtn.classList.toggle('on-renew', simRenewOn);
+        sRenewBtn.innerText = simRenewOn ? '☀️🌬️ 재생에너지 ON (변동 중)' : '태양광/풍력 OFF';
+        if (!simRenewOn) { simRenewOutput = 0; sRenewVal.innerText = '0'; sRenewStatus.innerText = '—'; }
+    });
+
+    sEssBtn.addEventListener('click', () => {
+        simEssOn = !simEssOn;
+        sEssBtn.classList.toggle('on-ess', simEssOn);
+        sEssBtn.innerText = simEssOn ? '🔋 ESS ON (VPP 작동 중)' : 'ESS 개입 OFF';
+        if (!simEssOn) { sEssStatus.innerText = '대기 중'; }
+    });
+
+    // 재생에너지 간헐성
+    setInterval(() => {
+        if (simRenewOn) {
+            simRenewOutput = Math.floor(Math.random() * 45);
+            sRenewVal.innerText = simRenewOutput;
+            const weather = ['☀️ 맑음 — 풀가동','⛅ 구름 낌 — 출력 감소','☁️ 흐림 — 최저 출력','🌤️ 갠 하늘 — 회복 중','💨 강풍 — 풍력 최대'];
+            sRenewStatus.innerText = weather[Math.floor(Math.random() * weather.length)];
+        }
+    }, 2000);
+
+    // 메인 루프
+    setInterval(() => {
+        const gen = parseInt(sBaseGen.value);
+        const load = parseInt(sLoad.value);
+        let net = (gen + simRenewOutput) - load;
+
+        if (simEssOn) {
+            if (net > 0) {
+                const charge = Math.min(net, 30);
+                net -= charge;
+                sEssStatus.innerText = `충전 중 ⬆ (-${charge})`;
+            } else if (net < 0) {
+                const discharge = Math.min(Math.abs(net), 30);
+                net += discharge;
+                sEssStatus.innerText = `방전 중 ⬇ (+${discharge})`;
+            } else {
+                sEssStatus.innerText = '균형 — 대기 중';
+            }
+        }
+
+        simWaterLevel += net * 0.1;
+        simWaterLevel = Math.max(0, Math.min(100, simWaterLevel));
+        simHz = 58 + (simWaterLevel / 100) * 4;
+
+        simWater.style.height = simWaterLevel + '%';
+        simHzEl.innerText = simHz.toFixed(2);
+
+        if (simHz < 59.2) {
+            simHzBoard.style.background = 'rgba(255,107,107,0.15)';
+            simHzBoard.style.color = '#ff6b6b';
+            simStatusEl.innerText = '⚠ 주파수 하락 — 블랙아웃 위험';
+            simWater.style.background = 'linear-gradient(180deg, #ffa8a8, #e03131)';
+        } else if (simHz > 60.8) {
+            simHzBoard.style.background = 'rgba(255,169,77,0.15)';
+            simHzBoard.style.color = '#ffa94d';
+            simStatusEl.innerText = '⚠ 과전압 — 장비 파손 위험';
+            simWater.style.background = 'linear-gradient(180deg, #ffd43b, #f08c00)';
+        } else {
+            simHzBoard.style.background = 'rgba(45,176,80,0.15)';
+            simHzBoard.style.color = '#51cf66';
+            simStatusEl.innerText = '✅ 안정 — 밸런스 유지 중';
+            simWater.style.background = 'linear-gradient(180deg, #4dabf7, #228be6)';
+        }
+    }, 100);
+</script>
+</body>
+</html>
